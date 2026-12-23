@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copilot.paths import prompts_dir
 
-ANSWER_PROMPT_VERSION = "answer.v1"
+ANSWER_PROMPT_VERSION = "answer.v2"
 JUDGE_PROMPT_VERSION = "judge.v1"
 
 

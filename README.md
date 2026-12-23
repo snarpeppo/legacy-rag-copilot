@@ -36,7 +36,8 @@ citation validation, repair and explicit abstention, `copilot ask`, `POST /ask`,
 - `copilot.llm.client` — retrying client for OpenCode Go chat, embeddings, and
   usage, with a stable `x-opencode-session` header per conversation and native
   tool-calling support (`tools`, `tool_choice`, parsed `ToolCall` results).
-- `copilot.llm.prompts` / `prompts/answer.v1.md` / `prompts/judge.v1.md` /
+- `copilot.llm.prompts` / `prompts/answer.v2.md` (current; `answer.v1.md` kept as the
+  superseded version) / `prompts/judge.v1.md` /
   `copilot.paths` — versioned prompts loaded from the repository root via
   `__file__`, independent of the current working directory. The answer prompt
   defines the tool budget, untrusted corpus handling, citation rules, and the

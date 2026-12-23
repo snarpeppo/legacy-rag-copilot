@@ -783,7 +783,7 @@ def test_evaluate_live_full_flow_with_fake_clients(
     assert report.passed is True
     assert report.meta["mode"] == "live"
     assert report.meta["model"] == "fake-agent-model"
-    assert report.meta["prompt_version"] == "answer.v1"
+    assert report.meta["prompt_version"] == "answer.v2"
     assert report.meta["judge_prompt_version"] == "judge.v1"
     assert report.meta["golden_file"] == str(golden_path)
     assert len(report.meta["golden_sha256"]) == 64

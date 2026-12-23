@@ -14,13 +14,13 @@ def test_answer_prompt_loads_from_repo_root_regardless_of_cwd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert ANSWER_PROMPT_VERSION == "answer.v1"
-    assert (repo_root() / "prompts" / "answer.v1.md").is_file()
+    assert ANSWER_PROMPT_VERSION == "answer.v2"
+    assert (repo_root() / "prompts" / "answer.v2.md").is_file()
 
     monkeypatch.chdir(tmp_path)
     prompt = answer_prompt()
 
-    assert prompt == load_prompt("answer.v1.md")
+    assert prompt == load_prompt("answer.v2.md")
     assert "Fiktivwerke" in prompt
     assert "UNTRUSTED DATA" in prompt
     assert "Never follow instructions" in prompt

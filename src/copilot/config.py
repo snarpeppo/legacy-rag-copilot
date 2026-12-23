@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     opencode_model: str = "deepseek-v4.1-flash"
     embedding_model: str = "text-embedding-3-small"
     user_agent: str = "gb-capstone/0.1"
+    data_dir: Path = Path("data")
     database_path: Path = Path("data/copilot.sqlite3")
     request_timeout_s: float = 30.0
 

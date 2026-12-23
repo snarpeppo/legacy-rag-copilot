@@ -33,6 +33,53 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     tool_calls TEXT,
     note TEXT
 );
+
+CREATE TABLE IF NOT EXISTS suppliers (
+    supplier_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    country TEXT NOT NULL,
+    payment_terms TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS legacy_codes (
+    code_type TEXT NOT NULL,
+    legacy_code TEXT NOT NULL,
+    canonical_code TEXT NOT NULL,
+    description TEXT,
+    PRIMARY KEY (code_type, legacy_code)
+);
+
+CREATE TABLE IF NOT EXISTS docs (
+    doc_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    superseded_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chunks (
+    chunk_id TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL,
+    section_no INTEGER NOT NULL,
+    section_title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    content_hash TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    chunk_id TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    content_hash TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quarantine (
+    id INTEGER PRIMARY KEY,
+    reason TEXT NOT NULL,
+    matnr TEXT,
+    raw_line TEXT NOT NULL,
+    detail TEXT
+);
 """
 
 

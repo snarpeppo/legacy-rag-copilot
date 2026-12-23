@@ -14,6 +14,10 @@ CENT = Decimal("0.01")
 class RecordError(ValueError):
     """Raised when a fixed-width material record cannot be parsed."""
 
+    def __init__(self, message: str, *, reason: str = "parse_error") -> None:
+        super().__init__(message)
+        self.reason = reason
+
 
 class MaterialRecord(BaseModel):
     """Validated material master record decoded from the fixed-width layout."""
@@ -65,7 +69,10 @@ def parse_fixed_record(line: str) -> MaterialRecord:
 
     updated_raw = line[83:91]
     if not _is_ascii_digits(updated_raw):
-        raise RecordError(f"updated must be numeric YYYYMMDD: {updated_raw!r}")
+        raise RecordError(
+            f"updated must be numeric YYYYMMDD: {updated_raw!r}",
+            reason="invalid_date",
+        )
     try:
         updated = date(
             int(updated_raw[0:4]),
@@ -73,7 +80,9 @@ def parse_fixed_record(line: str) -> MaterialRecord:
             int(updated_raw[6:8]),
         )
     except ValueError as exc:
-        raise RecordError(f"invalid updated date: {updated_raw!r}") from exc
+        raise RecordError(
+            f"invalid updated date: {updated_raw!r}", reason="invalid_date"
+        ) from exc
 
     return MaterialRecord(
         matnr=matnr_raw,

@@ -22,6 +22,7 @@ def test_defaults() -> None:
     assert settings.opencode_model == "deepseek-v4.1-flash"
     assert settings.embedding_model == "text-embedding-3-small"
     assert settings.user_agent == "gb-capstone/0.1"
+    assert settings.data_dir == Path("data")
     assert settings.database_path == Path("data/copilot.sqlite3")
     assert settings.request_timeout_s == 30.0
 
@@ -34,6 +35,7 @@ def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("OPENCODE_MODEL", "env-model")
     monkeypatch.setenv("EMBEDDING_MODEL", "env-embedding-model")
     monkeypatch.setenv("USER_AGENT", "env-agent/1.0")
+    monkeypatch.setenv("DATA_DIR", "tmp/data")
     monkeypatch.setenv("DATABASE_PATH", "tmp/env.sqlite3")
     monkeypatch.setenv("REQUEST_TIMEOUT_S", "7.5")
 
@@ -46,6 +48,7 @@ def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     assert settings.opencode_model == "env-model"
     assert settings.embedding_model == "env-embedding-model"
     assert settings.user_agent == "env-agent/1.0"
+    assert settings.data_dir == Path("tmp/data")
     assert settings.database_path == Path("tmp/env.sqlite3")
     assert settings.request_timeout_s == 7.5
 

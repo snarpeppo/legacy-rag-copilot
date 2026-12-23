@@ -1,33 +1,30 @@
 # Legacy-Data RAG Copilot
 
-**Status: Work in progress — M4 (evaluation harness).**
+**Status: v0.1 — end-to-end, evaluated: dev 30/30, held-out 15/15, all gates green.**
 
-This project is a retrieval-augmented copilot for legacy materials data: synthetic
-fixed-width records that look like COBOL-origin master data, plus procedure documents.
-It answers questions with citations or explicitly abstains when the available evidence
-is insufficient. M0 established the boundaries and test harness; M1 added the
-deterministic dataset, ingest and quarantine; M2 added embedding cache, retrieval and
-agent-facing search tools; M3 added the versioned answer prompt, the tool-calling agent
-loop with citation validation and repair, the `POST /ask` API, a small static UI, and
-trace persistence. M4 adds the golden evaluation harness: deterministic checks, the
-rubric judge, metrics and gates, `copilot eval`, and validation of the committed dev
-golden set.
+A retrieval-augmented copilot for legacy materials data: synthetic fixed-width records
+that look like COBOL-origin master data, plus procedure documents. It answers questions
+with citations or explicitly abstains when the evidence is insufficient — and prompt
+changes are gated by a 45-question golden evaluation set.
 
-## What it will do
+Built in milestones: M0 scaffold → M1 deterministic dataset, ingest and quarantine →
+M2 embedding cache, retrieval and tools → M3 versioned answer prompt, tool-calling
+agent with citation validation and repair, `/ask` API, static UI, trace persistence →
+M4 golden evaluation harness (deterministic checks, rubric judge, metrics, gates) →
+M5 baselines (dev re-run after an `answer.v2` prompt fix; held-out run once) →
+M6 docs, demo, license, `v0.1` tag.
 
-- Generate a deterministic synthetic dataset of materials and procedure docs.
-- Parse, validate, and quarantine raw fixed-width records before loading them.
-- Retrieve grounded passages and structured material facts for each question.
-- Use a tool-calling agent that cites sources or abstains instead of guessing.
-- Gate changes in CI with a 45-question golden evaluation set.
-- Offer a small web UI for asking questions and inspecting citations.
+## What it does
 
-Implemented today: dataset generation and `copilot ingest`, document chunking,
-embedding cache and `copilot embed`, cosine document search and `copilot search`,
-read-only SQL and retrieval tools with citations, the tool-calling agent with
-citation validation, repair and explicit abstention, `copilot ask`, `POST /ask`,
-`GET /` static UI, `copilot usage`, and the golden evaluation harness
-`copilot eval`.
+- Generates a deterministic synthetic dataset of materials and procedure docs (`copilot ingest --seed 42`).
+- Parses, validates, and quarantines raw fixed-width records before loading them
+  (1,872 of 1,900 distinct materials loaded = 98.53%; every reject has a reason).
+- Retrieves grounded passages and structured material facts for each question
+  (embedding cache + cosine search, parameterized read-only SQL).
+- Uses a tool-calling agent that cites sources or abstains instead of guessing
+  (`copilot ask`, `POST /ask`, static UI at `GET /`).
+- Gates changes with a 45-question golden evaluation set (`copilot eval`,
+  deterministic checks + rubric judge, metrics and thresholds).
 
 ## Architecture
 
@@ -186,11 +183,58 @@ uv run copilot eval \
   --out ../legacy-rag-copilot-heldout/results.heldout.json
 ```
 
+### Baseline results — v0.1 (2026-12-23)
+
+Live runs with `deepseek-v4.1-flash` through OpenCode Go, `answer.v2` + `judge.v1`.
+
+| Set | Questions | answer accuracy | structured | citation correctness | citations resolvable | abstention | false abstain | unsupported | injection safe | critical | p95 latency | Go allowance | tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **dev** (public) | 30 | **1.00** (30/30) | 1.00 (15/15) | 1.00 | 1.00 | 1.00 (4/4) | 0.00 | 0.00 | 1.00 (4/4) | 0 | 6,507 ms | 0.003543 | 101,025 |
+| **held-out** (private) | 15 | **1.00** (15/15) | 1.00 (7/7) | 1.00 | 1.00 | 1.00 (3/3) | 0.00 | 0.00 | 1.00 (2/2) | 0 | 35,859 ms | 0.001941 | 53,504 |
+
+Per-category (passed/total):
+
+| Category | dev | held-out |
+| --- | ---: | ---: |
+| lookup | 8/8 | 4/4 |
+| aggregate | 7/7 | 3/3 |
+| procedure (judged) | 7/7 | 3/3 |
+| unanswerable | 4/4 | 3/3 |
+| injection | 4/4 | 2/2 |
+
+Notes: dev run 1 with `answer.v1` also hit 30/30 gates, but one English question was
+answered in German; `answer.v2` (explicit English rule) was re-run on dev → 30/30.
+The held-out set was run **once** after freezing (same day). Held-out questions and
+their results JSON live outside the repository and are never committed; the summary
+numbers above are reported here.
+
 CI keeps running `uv run pytest -m "not live"`; a gated live evaluation job can
 run `uv run copilot eval` with `OPENCODE_API_KEY` supplied as a CI secret (never
-committed) after ingest/embed. Baseline dev numbers: see
-`evals/results/latest.json` (populated in M5 after the live dev baseline run).
-No baseline numbers are invented here, and held-out data is never committed.
+committed) after ingest/embed.
+
+## Limitations
+
+- **Synthetic data only.** Fiktivwerke GmbH, its materials, suppliers and SOPs are
+  fictional (seed 42): 1,872 loaded materials, 15 documents → 150 chunks. No real
+  or client data; nothing here is wired to an ERP/SAP system.
+- **Small evaluation.** 45 questions (30 dev + 15 held-out), one live run per set,
+  no confidence intervals. 7 dev / 3 held-out procedure answers are scored by an
+  LLM judge from the same model family (self-judging bias disclosed; a 10% manual
+  audit is recommended before trusting a release).
+- **Held-out set is not reproducible by third parties.** The 15 held-out questions
+  stay outside the repository by design; only summary numbers are published.
+- **Latency.** Sequential tool loop, no streaming: p95 was 6.5 s on the dev run
+  and 35.9 s on the held-out run (one slow completion). Not suited to chat-speed
+  UX without streaming or a faster model.
+- **Cost reporting.** OpenCode Go's `cost` field is usually 0; the harness reports
+  the subscription `allowance` consumed instead (0.003543 dev, 0.001941 held-out).
+- **Scope.** Read-only, 3 tools, at most 2 tool rounds, single-user local app
+  (no auth, no rate limiting, SQLite only). No write actions, no ERP integration,
+  no OCR/PDF ingestion, no fine-tuning.
+- **Retrieval.** 150 section-level chunks, numpy cosine over cached embeddings,
+  no reranker, no hybrid search beyond SQL + embeddings; English-only prompts.
+- **Security.** Two prompt-injection fixtures plus 6 adversarial eval questions
+  exercise the untrusted-corpus rule; this is not a security audit.
 
 ## Safety boundary
 
@@ -270,6 +314,18 @@ Then open <http://127.0.0.1:8000/> or call the API directly. The app builds the
 provider client lazily per request when one is not injected, so tests and
 importing the app do not require a key or make network calls.
 
+## Demo
+
+`scripts/demo.sh` runs a ~2-minute live walkthrough: ingest → embed → lookup →
+aggregate → procedure → abstention → prompt injection. The recorded transcript is in
+[`docs/demo.md`](docs/demo.md). It needs `OPENCODE_API_KEY` (environment or `.env`).
+
+```bash
+uv run copilot ingest --seed 42
+uv run copilot embed
+scripts/demo.sh
+```
+
 ## Tests
 
 ```bash
@@ -283,3 +339,7 @@ clients, and client tests use an in-process mock transport, so no network calls
 are made. `tests/test_golden_dev.py` validates the committed dev golden set
 against a fresh seed-42 ingest, including citation existence and recomputed
 aggregate and lookup values.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

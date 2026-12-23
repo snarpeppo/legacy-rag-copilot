@@ -208,9 +208,13 @@ The held-out set was run **once** after freezing (same day). Held-out questions 
 their results JSON live outside the repository and are never committed; the summary
 numbers above are reported here.
 
-CI keeps running `uv run pytest -m "not live"`; a gated live evaluation job can
-run `uv run copilot eval` with `OPENCODE_API_KEY` supplied as a CI secret (never
-committed) after ingest/embed.
+GitHub Actions: `.github/workflows/ci.yml` runs `uv run pytest -m "not live"`, then an
+offline `copilot ingest --seed 42` + `copilot eval --offline` gate on every push and
+pull request (no API key needed). `.github/workflows/eval-live.yml` runs the live
+30-question dev eval on `workflow_dispatch`, a nightly schedule and version tags; it
+needs an `OPENCODE_API_KEY` repository secret (never committed), skips cleanly when
+the secret is not configured, and uploads `evals/results/latest.json` as an artifact.
+The 15 held-out questions are never committed and are run manually with `--file`.
 
 ## Limitations
 

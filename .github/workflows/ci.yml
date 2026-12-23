@@ -16,3 +16,7 @@ jobs:
         run: uv sync
       - name: Run unit tests
         run: uv run pytest -m "not live"
+      - name: Ingest synthetic dataset (offline)
+        run: uv run copilot ingest --seed 42
+      - name: Offline eval gate (replays the committed dev baseline)
+        run: uv run copilot eval --offline

@@ -1,0 +1,46 @@
+name: Live eval
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  live-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync
+      - name: Check OPENCODE_API_KEY secret
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [ -z "${OPENCODE_API_KEY}" ]; then
+            echo "OPENCODE_API_KEY secret is not configured; skipping the live eval."
+            echo "SKIP_LIVE=1" >> "$GITHUB_ENV"
+          fi
+      - name: Ingest dataset and embed documents
+        if: env.SKIP_LIVE != '1'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          uv run copilot ingest --seed 42
+          uv run copilot embed
+      - name: Live 30-question dev eval (gates, exit 1 on failure)
+        if: env.SKIP_LIVE != '1'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: uv run copilot eval
+      - name: Upload eval report
+        if: always() && env.SKIP_LIVE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-eval-report
+          path: evals/results/latest.json

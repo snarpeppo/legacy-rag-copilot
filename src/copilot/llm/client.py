@@ -36,6 +36,15 @@ class ProviderError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    """One assistant tool call parsed from a chat completion."""
+
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
 class ChatResult:
     """Parsed chat completion plus usage and cost telemetry."""
 
@@ -48,6 +57,53 @@ class ChatResult:
     allowance: float | None
     latency_ms: float
     raw_usage: dict[str, Any]
+    tool_calls: list[ToolCall] | None = None
+    raw_message: dict[str, Any] | None = None
+
+
+def _parse_tool_calls(value: Any) -> list[ToolCall] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ProviderError(
+            "invalid_response",
+            "chat response tool_calls was not a list",
+        )
+    if not value:
+        return None
+    parsed: list[ToolCall] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ProviderError(
+                "invalid_response",
+                "chat response tool_call was not an object",
+            )
+        call_id = item.get("id")
+        function = item.get("function")
+        if not isinstance(call_id, str) or not call_id:
+            raise ProviderError(
+                "invalid_response",
+                "chat response tool_call was missing an id",
+            )
+        if not isinstance(function, dict):
+            raise ProviderError(
+                "invalid_response",
+                "chat response tool_call was missing a function object",
+            )
+        name = function.get("name")
+        arguments = function.get("arguments")
+        if not isinstance(name, str) or not name:
+            raise ProviderError(
+                "invalid_response",
+                "chat response tool_call was missing a function name",
+            )
+        if not isinstance(arguments, str):
+            raise ProviderError(
+                "invalid_response",
+                "chat response tool_call arguments was not a string",
+            )
+        parsed.append(ToolCall(id=call_id, name=name, arguments=arguments))
+    return parsed
 
 
 def _optional_float(value: Any) -> float | None:
@@ -121,6 +177,8 @@ class LLMClient:
         model: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> ChatResult:
         """Send a chat completion request and return text plus usage telemetry."""
         started = time.perf_counter()
@@ -132,6 +190,10 @@ class LLMClient:
         }
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
+        if tools is not None:
+            body["tools"] = tools
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
 
         headers = self._base_headers()
         headers[_SESSION_HEADER] = self.session_id
@@ -146,13 +208,29 @@ class LLMClient:
 
         try:
             message = payload["choices"][0]["message"]
-            text = message["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ProviderError(
                 "invalid_response",
                 "chat response did not contain choices[0].message.content",
             ) from exc
-        if not isinstance(text, str):
+        if not isinstance(message, dict):
+            raise ProviderError(
+                "invalid_response",
+                "chat response did not contain choices[0].message.content",
+            )
+
+        tool_calls = _parse_tool_calls(message.get("tool_calls"))
+        if "content" not in message and tool_calls is None:
+            raise ProviderError(
+                "invalid_response",
+                "chat response did not contain choices[0].message.content",
+            )
+        content = message.get("content")
+        if content is None and tool_calls is not None:
+            text = ""
+        elif isinstance(content, str):
+            text = content
+        else:
             raise ProviderError(
                 "invalid_response",
                 "chat response content was not a string",
@@ -184,6 +262,8 @@ class LLMClient:
             allowance=_optional_float(opencode.get("allowance")),
             latency_ms=latency_ms,
             raw_usage=usage,
+            tool_calls=tool_calls,
+            raw_message=message,
         )
 
     def embed(self, texts: list[str]) -> list[list[float]]:

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legacy-Data RAG Copilot</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+    .subtitle { margin-top: 0; opacity: 0.75; }
+    form { display: flex; gap: 0.5rem; align-items: flex-end; margin: 1.25rem 0; }
+    .field { flex: 1; }
+    label { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+    input { width: 100%; box-sizing: border-box; padding: 0.55rem; font: inherit; }
+    button { padding: 0.55rem 1.1rem; font: inherit; cursor: pointer; }
+    button[disabled] { cursor: wait; opacity: 0.6; }
+    .card { border: 1px solid #8884; border-radius: 8px; padding: 1rem; }
+    .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #b45309; color: #fff; }
+    .meta { font-size: 0.85rem; opacity: 0.75; margin-top: 0.75rem; }
+    .error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Legacy-Data RAG Copilot</h1>
+    <p class="subtitle">Ask about Fiktivwerke materials or SOP procedures. Answers cite sources or abstain.</p>
+    <form id="ask-form">
+      <div class="field">
+        <label for="question">Question</label>
+        <input id="question" name="question" type="text" maxlength="1000"
+               placeholder="e.g. What is the reorder point formula?" required autocomplete="off">
+      </div>
+      <button id="ask-button" type="submit">Ask</button>
+    </form>
+    <section id="results" aria-live="polite" aria-atomic="true"></section>
+  </main>
+  <script>
+    const form = document.getElementById("ask-form");
+    const input = document.getElementById("question");
+    const button = document.getElementById("ask-button");
+    const results = document.getElementById("results");
+
+    function show(className, text) {
+      results.innerHTML = "";
+      const card = document.createElement("div");
+      card.className = "card " + className;
+      card.textContent = text;
+      results.appendChild(card);
+    }
+
+    function render(data) {
+      results.innerHTML = "";
+      const card = document.createElement("div");
+      card.className = "card";
+      const answer = document.createElement("p");
+      answer.textContent = data.answer;
+      card.appendChild(answer);
+      if (data.abstained) {
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = "abstained";
+        card.appendChild(badge);
+      }
+      if (Array.isArray(data.citations) && data.citations.length) {
+        const heading = document.createElement("p");
+        heading.textContent = "Citations";
+        card.appendChild(heading);
+        const list = document.createElement("ul");
+        for (const citation of data.citations) {
+          const item = document.createElement("li");
+          const code = document.createElement("code");
+          code.textContent = citation;
+          item.appendChild(code);
+          list.appendChild(item);
+        }
+        card.appendChild(list);
+      }
+      const m = data.metrics || {};
+      const meta = document.createElement("p");
+      meta.className = "meta";
+      meta.textContent = "Trace " + data.trace_id + " · tools " + (m.tool_rounds ?? 0) +
+        " · LLM calls " + (m.llm_calls ?? 0) + " · tokens " + (m.total_tokens ?? 0) +
+        " · " + (m.latency_ms ?? 0) + " ms";
+      card.appendChild(meta);
+      results.appendChild(card);
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const question = input.value.trim();
+      if (!question) return;
+      button.disabled = true;
+      show("", "Thinking…");
+      try {
+        const response = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          show("error", payload.detail || "Request failed (" + response.status + ")");
+        } else {
+          render(payload);
+        }
+      } catch (error) {
+        show("error", "Request failed: " + error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

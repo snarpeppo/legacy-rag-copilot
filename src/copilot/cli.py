@@ -11,6 +11,7 @@ from dataclasses import asdict
 from copilot import __version__
 from copilot.config import Settings
 from copilot.ingest.pipeline import ingest
+from copilot.llm.agent import answer as answer_question
 from copilot.llm.client import LLMClient, ProviderError
 from copilot.store.db import connect, init_db
 from copilot.store.retrieval import (
@@ -57,6 +58,36 @@ def _run_search(query: str, k: int) -> int:
     return 0
 
 
+def _run_ask(question: str) -> int:
+    settings = Settings()
+    init_db(settings.database_path)
+    conn = connect(settings.database_path)
+    try:
+        with LLMClient(settings) as client:
+            result = answer_question(question, conn=conn, client=client)
+    except (ValueError, ProviderError, RetrievalError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    print(
+        json.dumps(result.public_dict(), separators=(",", ":"), ensure_ascii=False)
+    )
+    return 0
+
+
+def _run_usage() -> int:
+    settings = Settings()
+    try:
+        with LLMClient(settings) as client:
+            usage = client.get_usage()
+    except (ValueError, ProviderError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(usage, separators=(",", ":")))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="copilot",
@@ -97,6 +128,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="number of hits to return (default: 5)",
     )
 
+    ask_parser = subparsers.add_parser(
+        "ask",
+        help="answer a question with citations and abstention",
+    )
+    ask_parser.add_argument("question", help="question text")
+
+    subparsers.add_parser(
+        "usage",
+        help="show provider usage meters",
+    )
+
     args = parser.parse_args(argv)
     if args.version:
         print(f"copilot {__version__}")
@@ -109,5 +151,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_embed()
     if args.command == "search":
         return _run_search(args.query, args.k)
+    if args.command == "ask":
+        return _run_ask(args.question)
+    if args.command == "usage":
+        return _run_usage()
     parser.print_help()
     return 0

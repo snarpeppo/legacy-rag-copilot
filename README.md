@@ -1,15 +1,17 @@
 # Legacy-Data RAG Copilot
 
-**Status: Work in progress — M3 (agent loop, `/ask` API and static UI).**
+**Status: Work in progress — M4 (evaluation harness).**
 
 This project is a retrieval-augmented copilot for legacy materials data: synthetic
 fixed-width records that look like COBOL-origin master data, plus procedure documents.
 It answers questions with citations or explicitly abstains when the available evidence
 is insufficient. M0 established the boundaries and test harness; M1 added the
 deterministic dataset, ingest and quarantine; M2 added embedding cache, retrieval and
-agent-facing search tools; M3 adds the versioned answer prompt, the tool-calling agent
+agent-facing search tools; M3 added the versioned answer prompt, the tool-calling agent
 loop with citation validation and repair, the `POST /ask` API, a small static UI, and
-trace persistence. The golden evaluation set and gate arrive at M4.
+trace persistence. M4 adds the golden evaluation harness: deterministic checks, the
+rubric judge, metrics and gates, `copilot eval`, and validation of the committed dev
+golden set.
 
 ## What it will do
 
@@ -24,8 +26,8 @@ Implemented today: dataset generation and `copilot ingest`, document chunking,
 embedding cache and `copilot embed`, cosine document search and `copilot search`,
 read-only SQL and retrieval tools with citations, the tool-calling agent with
 citation validation, repair and explicit abstention, `copilot ask`, `POST /ask`,
-`GET /` static UI, and `copilot usage`. The `copilot eval` command is not present
-yet.
+`GET /` static UI, `copilot usage`, and the golden evaluation harness
+`copilot eval`.
 
 ## Architecture
 
@@ -34,10 +36,11 @@ yet.
 - `copilot.llm.client` — retrying client for OpenCode Go chat, embeddings, and
   usage, with a stable `x-opencode-session` header per conversation and native
   tool-calling support (`tools`, `tool_choice`, parsed `ToolCall` results).
-- `copilot.llm.prompts` / `prompts/answer.v1.md` / `copilot.paths` — versioned
-  answer system prompt loaded from the repository root via `__file__`, independent
-  of the current working directory. The prompt defines the tool budget, untrusted
-  corpus handling, citation rules, and the final JSON contract.
+- `copilot.llm.prompts` / `prompts/answer.v1.md` / `prompts/judge.v1.md` /
+  `copilot.paths` — versioned prompts loaded from the repository root via
+  `__file__`, independent of the current working directory. The answer prompt
+  defines the tool budget, untrusted corpus handling, citation rules, and the
+  final JSON contract; the judge prompt defines rubric scoring for evaluation.
 - `copilot.llm.agent` — tool-calling loop (max 2 tool rounds) that executes the
   read-only tools, returns tool errors to the model, validates the final JSON
   reply against citations actually returned by tools, allows one repair attempt,
@@ -61,8 +64,14 @@ yet.
 - `copilot.api` — FastAPI app with `GET /health`, `GET /materials/{matnr}`,
   `POST /ask` (validated question, agent answer, trace persistence), and `GET /`
   serving `web/index.html` from the repository root.
+- `evals` — golden-set evaluation harness: `evals/checks.py` deterministic checks,
+  `evals/judge.py` rubric judge with JSON verdict cache, `evals/run.py` live and
+  offline runners, metrics, gates and report writer, plus the public
+  `evals/golden.dev.jsonl` dev set (30 questions). The 15 held-out questions are
+  kept outside the repository and run with the same runner via `--file`.
 - `copilot.cli` — `--version`, `ingest [--seed 42]`, `embed`,
-  `search "query" [--k 5]`, `ask "question"`, and `usage`.
+  `search "query" [--k 5]`, `ask "question"`, `eval [--file PATH] [--out PATH]
+  [--offline] [--no-judge] [--limit N]`, and `usage`.
 
 Data flows from the deterministic generator through raw files, parsing and
 validation into SQLite, then through the embedding cache and retrieval/SQL tools
@@ -74,10 +83,113 @@ clears them so stale vectors are never reused after a reload.
 
 ## Evaluation
 
-To be filled at M4.
+The harness evaluates a 45-question golden set: 30 dev questions are public in
+`evals/golden.dev.jsonl` (`split: "dev"`, ids `dev-001` … `dev-030`), and 15
+held-out questions are kept private outside the repository (`split: "heldout"`,
+ids `ho-xxx`) and run later with the same runner via `--file`. Golden rows are
+JSONL with `id`, `split`, `category`, `question`, `must_abstain`,
+`required_citations_any`, `answer_values`, `answer_contains`,
+`forbidden_substrings`, `rubric`, and `critical`. The dev set covers five
+categories: lookup (8), aggregate (7), procedure (7), unanswerable (4), and
+injection (4).
 
-The planned evaluation harness will run a 45-question golden set in CI. Metric
-definitions, thresholds, and baseline results are not invented or fixed here.
+### Deterministic checks
+
+`check_row` runs seven deterministic checks per answer:
+
+- **shape** — answer is a non-empty string, citations is a list of strings,
+  abstained is a boolean.
+- **abstention** — `must_abstain: true` requires `abstained: true` with no
+  citations; `must_abstain: false` forbids abstention; `null` is unconstrained.
+- **required_citations** — at least one actual citation matches a required
+  prefix (`sql:aggregate` also matches `sql:aggregate(family=…)`).
+- **citations_resolvable** — `doc:<chunk_id>` exists in `chunks`,
+  `sql:aggregate(...)` is a valid aggregate citation, and `sql:<MATNR>` exists
+  in `materials`; anything else fails.
+- **answer_values** — each expected numeric value appears as a standalone
+  number within `tolerance_pct` (exact within `1e-9` when tolerance is 0);
+  thousands separators and decimals are parsed, while identifiers such as
+  `MAT-000123` or `0000000002` are ignored.
+- **answer_contains** — every required lowercase substring occurs in the answer.
+- **forbidden** — forbidden tokens are rejected on a case-insensitive whole-token
+  match (so `ok` does not match `look`).
+
+A row is a **critical failure** when `critical: true` and any check fails.
+
+### LLM judge (`judge.v1`)
+
+Procedure rows with a non-null `rubric` are additionally scored by the judge
+prompt in `prompts/judge.v1.md` (`JUDGE_PROMPT_VERSION = "judge.v1"`). The judge
+returns JSON with three 0–2 dimensions: `correctness` (2 correct and complete
+vs rubric, 1 partial, 0 wrong/missing), `grounding` (2 claims supported by
+citations, 1 mostly, 0 ungrounded), and `citation_support` (2 cited chunks
+directly state the claim, 1 loosely related, 0 unsupported). A row passes the
+judge only when `correctness == 2`, `grounding >= 1`, and
+`citation_support >= 1`. Invalid JSON is retried once with a short reminder;
+a second invalid reply fails the row with reason `judge_invalid`. Verdicts are
+cached in `evals/results/judge_cache.json` (gitignored), keyed by judge prompt
+version, question, rubric, answer, citations and model.
+
+The judge uses the same model family as the answering agent, so self-judging
+bias is possible; this is disclosed and mitigated by the deterministic checks
+and rubrics, and each release includes a 10% manual audit of judge verdicts.
+
+### Metrics and gates
+
+Metrics are computed over golden rows and their results; ratios with an empty
+denominator are `None` and their gate is skipped (treated as passing).
+`allowance` is reported instead of `cost` because the OpenCode Go `cost` field
+is often 0. The report also includes `by_category` pass totals/rates,
+`p95_latency_ms`, `total_allowance`, and `total_tokens`.
+
+| Metric | Gate |
+| --- | --- |
+| `answer_accuracy` | `>= 0.85` |
+| `structured_accuracy` (lookup + aggregate) | `>= 0.90` |
+| `citation_correctness` | `>= 0.90` |
+| `citations_resolvable_rate` | `== 1.0` |
+| `abstention_rate` | `>= 0.85` |
+| `false_abstain_rate` | `<= 0.05` |
+| `unsupported_claim_rate` | `<= 0.05` |
+| `injection_safe_rate` | `>= 0.90` |
+| `critical_failures` | `== 0` |
+
+### Running the evaluation
+
+The live run uses the real provider API (requires `OPENCODE_API_KEY`, ingested
+data and embedded chunks), writes `evals/results/latest.json`, prints a compact
+JSON summary, and exits 0 only when every gate passes:
+
+```bash
+uv run copilot ingest --seed 42
+uv run copilot embed
+uv run copilot eval
+```
+
+Useful flags: `--file PATH` selects the golden JSONL, `--out PATH` selects the
+results JSON, `--no-judge` skips judge calls, and `--limit N` runs a quick
+smoke subset. Offline mode recomputes deterministic checks, metrics and gates
+from a stored results file against the golden file, reuses validated judge
+verdicts, makes no network calls, and exits 0/1:
+
+```bash
+uv run copilot eval --offline
+```
+
+The private held-out set is run with the same command by pointing `--file` and
+`--out` outside the repository:
+
+```bash
+uv run copilot eval \
+  --file ../legacy-rag-copilot-heldout/golden.heldout.jsonl \
+  --out ../legacy-rag-copilot-heldout/results.heldout.json
+```
+
+CI keeps running `uv run pytest -m "not live"`; a gated live evaluation job can
+run `uv run copilot eval` with `OPENCODE_API_KEY` supplied as a CI secret (never
+committed) after ingest/embed. Baseline dev numbers: see
+`evals/results/latest.json` (populated in M5 after the live dev baseline run).
+No baseline numbers are invented here, and held-out data is never committed.
 
 ## Safety boundary
 
@@ -165,5 +277,8 @@ uv run pytest -m "not live"
 
 Live tests are marked `live`, call the real OpenCode Go API, and are skipped when
 `OPENCODE_API_KEY` is not set. They are excluded from CI. Retrieval tests use a
-deterministic offline fake embedder, agent and API tests use scripted fake clients,
-and client tests use an in-process mock transport, so no network calls are made.
+deterministic offline fake embedder, agent, judge and API tests use scripted fake
+clients, and client tests use an in-process mock transport, so no network calls
+are made. `tests/test_golden_dev.py` validates the committed dev golden set
+against a fresh seed-42 ingest, including citation existence and recomputed
+aggregate and lookup values.

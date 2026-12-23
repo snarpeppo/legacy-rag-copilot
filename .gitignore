@@ -7,3 +7,4 @@ data/
 .ruff_cache/
 .DS_Store
 *.local.json
+evals/results/judge_cache.json

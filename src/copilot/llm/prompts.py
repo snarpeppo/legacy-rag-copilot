@@ -5,6 +5,7 @@ from __future__ import annotations
 from copilot.paths import prompts_dir
 
 ANSWER_PROMPT_VERSION = "answer.v1"
+JUDGE_PROMPT_VERSION = "judge.v1"
 
 
 def load_prompt(filename: str) -> str:
@@ -22,3 +23,8 @@ def load_prompt(filename: str) -> str:
 def answer_prompt() -> str:
     """Return the current answer system prompt."""
     return load_prompt(f"{ANSWER_PROMPT_VERSION}.md")
+
+
+def judge_prompt() -> str:
+    """Return the current evaluation judge system prompt."""
+    return load_prompt(f"{JUDGE_PROMPT_VERSION}.md")

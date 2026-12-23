@@ -164,6 +164,11 @@ class LLMClient:
         if self._owns_http:
             self._http.close()
 
+    @property
+    def model(self) -> str:
+        """Return the configured chat model name."""
+        return self._settings.opencode_model
+
     def __enter__(self) -> LLMClient:
         return self
 
